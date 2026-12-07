@@ -1,0 +1,6 @@
+# Build-time only. index.html and signature.html embed every image, font stack and
+# style, so nothing here is needed to serve the site.
+build.py
+_builder.tpl
+images/
+README.md
