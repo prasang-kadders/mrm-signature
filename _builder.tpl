@@ -53,13 +53,13 @@
     <label for="phone">Phone</label><input id="phone" placeholder="$PHONE" autocomplete="off">
 
     <div class="acts">
-      <button class="go" id="png">Download PNG<small>Retina, 1660 × 514</small></button>
-      <button id="dlhtml">Download .html<small>Clickable phone, email and website</small></button>
+      <button class="go" id="dlhtml">Download .html<small>Full background, clickable phone / email / website</small></button>
+      <button id="png">Download PNG<small>Retina, 1660 × 514</small></button>
     </div>
 
-    <p class="note">The <b>PNG</b> looks identical in every mail app, but its text is not clickable.
-      The <b>.html</b> file keeps the phone, email and website links live — open it, select all, and
-      paste into your signature box.</p>
+    <p class="note">Open the <b>.html</b> file, select all, copy, and paste it into your signature box.
+      It looks exactly like the preview — background included — and the phone, email and website stay clickable.
+      The <b>PNG</b> is the same picture as a plain image file.</p>
   </section>
 
   <section class="stage"><div id="preview"></div></section>
@@ -68,8 +68,12 @@
 <div class="toast" id="toast"></div>
 <script type="text/template" id="tpl">/*TPL*/</script>
 <script>
-const W = $W, H = $H, SCALE = 2, INK = '$INK', LIME = '$LIME', MUTED = '$MUTED', FONT = "$FONT";
-const ICONS = /*ICONS*/, ART = '/*ART*/', BADGE = '/*BADGE*/';
+const W = $W, H = $H, TEXT = $TEXT, SCALE = 2, BANDS = $BANDS, PAPER = '$PAPER', FONT = "$FONT";
+const MASTER = /*MASTER*/;
+const ASSETS = /*ASSETS*/, ASSET_DIR = '$ASSETDIR';
+/* Served over http(s) the fixed tiles are linked from the deployed site; opened
+   from disk there is nothing to link to, so they are embedded instead. */
+const asset = n => location.protocol.startsWith('http') ? new URL(ASSET_DIR + n, location.href).href : ASSETS[n];
 const SITE_URL = 'https://$SITE';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
@@ -82,38 +86,17 @@ const data = () => ({
   phone: $('phone').value.trim() || '$PHONE',
 });
 
-/* One SVG drives the preview and the exported image. */
-const svgFor = d => {
-  const href = { phone: 'tel:' + d.phone.replace(/[^\d+]/g, ''), mail: 'mailto:' + d.email, web: SITE_URL, pin: '' };
-  const rows = [['phone', d.phone], ['mail', d.email], ['web', '$SITE'], ['pin', '$ADDR']]
-    .map(([k, v], i) => {
-      const y = 138.5 + i * 28;
-      const label = `<text class="fit" data-max="335" x="59" y="${y}" font-size="12" font-weight="500" fill="${INK}">${esc(v)}</text>`;
-      return `<g transform="translate(33,${y - 14.5}) scale(.6667)" /*STROKE*/>${ICONS[k]}</g>`
-           + (href[k] ? `<a href="${esc(href[k])}" target="_blank">${label}</a>` : label);
-    }).join('');
-
-  return `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}"
-    viewBox="0 0 ${W} ${H}" font-family="${FONT}" role="img" aria-label="${esc(d.name)} — $CO">
-    <defs>
-      <clipPath id="card"><rect width="${W}" height="${H}" rx="8"/></clipPath>
-      <linearGradient id="side" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="${LIME}"/><stop offset="1" stop-color="${INK}"/></linearGradient>
-    </defs>
-    <g clip-path="url(#card)">
-      ${ART}
-      <rect x="$WIDE" width="10" height="${H}" fill="${INK}"/>
-      <rect x="${$WIDE + 10}" width="254" height="${H}" fill="url(#side)"/>
-      <image x="617" y="107" width="172" height="47.5" href="${BADGE}" xlink:href="${BADGE}"/>
-      <text class="fit" data-max="360" x="33" y="50" font-size="20" font-weight="700" fill="${INK}">${esc(d.name)}</text>
-      <text class="fit" data-max="360" x="33" y="74" font-size="12" font-weight="500" fill="${MUTED}">${esc(d.title)} | $CO</text>
-      <rect x="33" y="102" width="44" height="3" fill="${LIME}"/>${rows}
-    </g></svg>`;
-};
-
-const mailFor = d => $('tpl').textContent.trim()
+const fill = (s, d) => s
   .replace(/{{NAME}}/g, esc(d.name)).replace(/{{TITLE}}/g, esc(d.title)).replace(/{{EMAIL}}/g, esc(d.email))
   .replace(/{{TEL}}/g, d.phone.replace(/[^\d+]/g, '')).replace(/{{PHONE}}/g, esc(d.phone));
+
+/* build.py's `master` is the only description of the card; this wraps it. */
+const svgFor = d => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+  width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${FONT}" role="img"
+  aria-label="${esc(d.name)} — $CO">${fill(MASTER, d)}</svg>`;
+
+/* One link per image band of the text column, in BANDS order. */
+const links = d => [SITE_URL, 'tel:' + d.phone.replace(/[^\d+]/g, ''), 'mailto:' + d.email, SITE_URL, SITE_URL];
 
 /* Shrink a line that would run past its column rather than letting it overflow. */
 const autoFit = svg => svg.querySelectorAll('.fit').forEach(t => {
@@ -133,17 +116,39 @@ const render = () => {
 const toast = m => { const t = $('toast'); t.textContent = m; t.classList.add('on');
   clearTimeout(t.t); t.t = setTimeout(() => t.classList.remove('on'), 2600); };
 
-/* data-URI SVG -> canvas -> PNG. No library, no tainted canvas, works offline. */
-const png = () => new Promise((ok, no) => {
+/* data-URI SVG -> canvas. No library, no tainted canvas, works offline. */
+const canvas = () => new Promise((ok, no) => {
   const img = new Image();
   img.onload = () => {
     const c = Object.assign(document.createElement('canvas'), { width: W * SCALE, height: H * SCALE });
     c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
-    c.toBlob(b => b ? ok(b) : no(), 'image/png');
+    ok(c);
   };
   img.onerror = no;
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgText);
 });
+
+/* Painted on paper first: the card's rounded corners leave the cut transparent,
+   and clients that re-encode a pasted PNG as JPEG turn transparency into a box. */
+const cut = (c, y0, y1) => {
+  const s = Object.assign(document.createElement('canvas'), { width: TEXT * SCALE, height: (y1 - y0) * SCALE });
+  const g = s.getContext('2d');
+  g.fillStyle = PAPER; g.fillRect(0, 0, s.width, s.height);
+  g.drawImage(c, 0, y0 * SCALE, s.width, s.height, 0, 0, s.width, s.height);
+  return s.toDataURL('image/png');
+};
+
+/* The pasted signature's text column is image bands cut from the card above:
+   every mail client strips a background that sits behind live text, so the only
+   way to keep the watermark there is to bake the text into the picture. Each
+   band is still its own link, so phone, email and website stay clickable. */
+const mailFor = async d => {
+  const c = await canvas(), L = links(d);
+  return fill($('tpl').textContent.trim(), d)
+    .replace(/{{A}}([a-z]+\.png)/g, (_, n) => asset(n))
+    .replace(/{{S(\d)}}/g, (_, i) => cut(c, BANDS[+i], BANDS[+i + 1]))
+    .replace(/{{L(\d)}}/g, (_, i) => esc(L[+i]));
+};
 
 const save = (blob, file) => {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file });
@@ -151,19 +156,17 @@ const save = (blob, file) => {
 };
 
 $('png').onclick = async () => {
-  const d = render();
-  save(await png(), `MRM-Signature-${slug(d.name)}.png`);
-  toast('PNG saved');
+  const d = render(), c = await canvas();
+  c.toBlob(b => { save(b, `MRM-Signature-${slug(d.name)}.png`); toast('PNG saved'); }, 'image/png');
 };
 
-$('dlhtml').onclick = () => {
+$('dlhtml').onclick = async () => {
   const d = render();
   const doc = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>${esc(d.name)} — $CO</title></head>
-`
-    + `<body style="margin:0;padding:32px;background:#fff;">
+<body style="margin:0;padding:32px;background:#fff;">
 <!-- SIGNATURE START -->
-${mailFor(d)}
+${await mailFor(d)}
 <!-- SIGNATURE END -->
 </body></html>
 `;
