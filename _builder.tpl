@@ -70,10 +70,6 @@
 <script>
 const W = $W, H = $H, TEXT = $TEXT, SCALE = 2, BANDS = $BANDS, PAPER = '$PAPER', FONT = "$FONT";
 const MASTER = /*MASTER*/;
-const ASSETS = /*ASSETS*/, ASSET_DIR = '$ASSETDIR';
-/* Served over http(s) the fixed tiles are linked from the deployed site; opened
-   from disk there is nothing to link to, so they are embedded instead. */
-const asset = n => location.protocol.startsWith('http') ? new URL(ASSET_DIR + n, location.href).href : ASSETS[n];
 const SITE_URL = 'https://$SITE';
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;' }[c]));
@@ -145,7 +141,6 @@ const cut = (c, y0, y1) => {
 const mailFor = async d => {
   const c = await canvas(), L = links(d);
   return fill($('tpl').textContent.trim(), d)
-    .replace(/{{A}}([a-z]+\.png)/g, (_, n) => asset(n))
     .replace(/{{S(\d)}}/g, (_, i) => cut(c, BANDS[+i], BANDS[+i + 1]))
     .replace(/{{L(\d)}}/g, (_, i) => esc(L[+i]));
 };

@@ -8,9 +8,9 @@ Emits two self-contained files:
   signature.html  static email template with [placeholders]
 
 One SVG (see `master`) defines the whole card; the preview, the PNG and the
-pasted email all come from it. The decorative columns are pre-rasterised to
-opaque PNGs in images/gen/, because mail clients strip CSS gradients and
-background images, and some re-encode pasted PNGs as JPEG (turning transparency
+pasted email all come from it. Both files embed every image, so images/gen/ is a build
+artefact and is never served. The decorative columns are pre-rasterised to opaque
+PNGs there because mail clients strip CSS gradients and background images, and some re-encode pasted PNGs as JPEG (turning transparency
 into white boxes).
 """
 import base64, io, json, os, re, shutil, subprocess, sys, tempfile
@@ -142,10 +142,7 @@ for k in ICONS:
     TILES[k + ".png"] = raster(k + ".png", 16, 16,
         '<rect width="16" height="16" fill="%s"/><g transform="scale(.6667)" %s>%s</g>' % (PAPER, STROKE, ICONS[k]))
 
-ASSET_DIR = "images/gen/"      # where the tiles are served from once the site is deployed
-
-def tile(n, token=False):
-    if token: return "{{A}}" + n          # index.html rewrites this to a hosted URL
+def tile(n):
     return (ASSET_BASE + n) if ASSET_BASE else b64(read(TILES[n]), "image/png")
 
 # --- email markup: tables, flat images, longhand font properties only -------
@@ -153,8 +150,7 @@ def css(size, weight, color, lh):
     return ("font-family:%s;font-size:%spx;font-weight:%s;line-height:%spx;color:%s;"
             "-webkit-text-size-adjust:none;" % (FONT, size, weight, lh, color))
 
-def email_html(name, title, email, phone, href=None, token=False):
-    T = lambda n: tile(n, token)
+def email_html(name, title, email, phone, href=None, sliced=False):
 
     def img(src, w, h, alt="", to=None):
         """Every image is wrapped in a link. Mail clients give a bare <img> their own
@@ -169,7 +165,7 @@ def email_html(name, title, email, phone, href=None, token=False):
         return ('<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="%s" '
                 'style="width:%spx;border-collapse:collapse;">%s</table>' % (TEXT, TEXT, "".join(cells)))
 
-    if token:
+    if sliced:
         # Builder export. No mail client keeps a background behind live text - the
         # attribute, the CSS and Outlook's VML are all stripped - so the left column
         # ships as image bands cut from the rendered card. The watermark rides along
@@ -187,7 +183,7 @@ def email_html(name, title, email, phone, href=None, token=False):
         tr = "".join(
             '<tr><td width="26" valign="middle" style="padding:0 0 %spx;">%s</td>'
             '<td valign="middle" style="padding:0 0 %spx;%s">%s</td></tr>'
-            % (p, img(T(k + ".png"), 16, 16, to=u or SITE_URL), p, css(12, 500, INK, 16), link(u, t) if u else t)
+            % (p, img(tile(k + ".png"), 16, 16, to=u or SITE_URL), p, css(12, 500, INK, 16), link(u, t) if u else t)
             for (k, t, u), p in ((r, 0 if i == 3 else 12) for i, r in enumerate(rows)))
         col = ('<table role="presentation" cellpadding="0" cellspacing="0" border="0">'
                '<tr><td style="%s">%s</td></tr>'
@@ -208,8 +204,8 @@ def email_html(name, title, email, phone, href=None, token=False):
      '<td width="%(SIDE)s" bgcolor="%(INK)s" style="width:%(SIDE)spx;font-size:0;line-height:0;">%(I_SIDE)s</td>'
      '</tr></table>') % dict(W=W, TEXT=TEXT, ART=ART, BAR=BAR, SIDE=SIDE, PAPER=PAPER, INK=INK,
                              PAD=pad, COL=col,
-                             I_ART=img(T("art.png" if token else "artfade.png"), ART, H, to=SITE_URL),
-                             I_SIDE=img(T("panel.png"), SIDE, H, alt=COMPANY, to=SITE_URL))
+                             I_ART=img(tile("art.png" if sliced else "artfade.png"), ART, H, to=SITE_URL),
+                             I_SIDE=img(tile("panel.png"), SIDE, H, alt=COMPANY, to=SITE_URL))
 
 def write(f, text):
     io.open(os.path.join(HERE, f), "w", encoding="utf-8", newline="\n").write(text)
@@ -223,12 +219,9 @@ write("signature.html", '<!DOCTYPE html>\n<html lang="en"><head><meta charset="u
  '<!-- SIGNATURE END -->\n</body></html>\n' % (COMPANY, email_html("[Employee Name]", "[Job Title]", "[Employee Email]", PHONE)))
 
 write("index.html", io.open(os.path.join(HERE, "_builder.tpl"), encoding="utf-8").read()
-    .replace("/*TPL*/", email_html("{{NAME}}", "{{TITLE}}", "{{EMAIL}}", "{{PHONE}}", href="{{TEL}}", token=True))
+    .replace("/*TPL*/", email_html("{{NAME}}", "{{TITLE}}", "{{EMAIL}}", "{{PHONE}}", href="{{TEL}}", sliced=True))
     .replace("/*MASTER*/", json.dumps(master("{{NAME}}", "{{TITLE}}", "{{EMAIL}}", "{{PHONE}}", "{{TEL}}")))
-    # only the two tiles the builder's export actually links to
-    .replace("/*ASSETS*/", json.dumps({n: b64(read(TILES[n]), "image/png") for n in ("art.png", "panel.png")}))
     .replace("$BANDS", json.dumps(list(BANDS)))
-    .replace("$ASSETDIR", ASSET_DIR)
     .replace("$TEXT", str(TEXT)).replace("$W", str(W)).replace("$H", str(H))
     .replace("$INK", INK).replace("$LIME", LIME).replace("$PAPER", PAPER).replace("$MUTED", MUTED)
     .replace("$FONT", FONT.replace("'", "\\'")).replace("$PHONE", PHONE).replace("$SITE", SITE)
