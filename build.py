@@ -21,7 +21,7 @@ IMG, GEN = os.path.join(HERE, "images"), os.path.join(HERE, "images", "gen")
 # Where the deployed images/gen/ folder is served from. Every <img> in the
 # signature points here: Gmail will not render a data: URI in received mail, and
 # antispam filters treat them as suspicious. Change this one line if the site moves.
-ASSET_BASE = "https://signature-mrm.vercel.app/images/gen/"
+ASSET_BASE = "https://mrm-signature.vercel.app/images/gen/"
 
 # --- brand tokens (Figma reference) -----------------------------------------
 INK, LIME, PAPER, MUTED = "#042B39", "#ACE948", "#F9FBFA", "#6B7280"
