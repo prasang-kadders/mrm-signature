@@ -6,24 +6,27 @@ Fill in name / title / email / phone, then pick one:
 
 | Button | What it does | When |
 |---|---|---|
-| **Download .html** | `MRM-Signature-<name>.html` | Default. Pixel-exact, and the phone, email and website stay clickable. |
+| **Download .html** | `MRM-Signature-<name>.html`, ~5 KB | Default. Real text, clickable links, images over HTTPS. |
 | **Download PNG** | `MRM-Signature-<name>.png`, 1660 × 514 (retina) | When you want the card as a plain image file. |
 
 To use the `.html` file as a signature: open it in a browser, select all, copy, and paste into your
-mail app's signature box — the design and the links both come across intact.
+mail app's signature box — the layout and the links both come across intact.
 
 `signature.html` is the same signature as a static template with `[Employee Name]` placeholders,
-for anyone who wants to hand-edit the markup. Being live text, it is the one version whose
-watermark stops at the strip — see below.
+for anyone who wants to hand-edit the markup.
 
 ## Host it
-`index.html` and `signature.html` embed every image, icon and style — no CDN, no build step, no
-internet needed at runtime. Upload `index.html` anywhere and it works.
+The signature links its six images over HTTPS from the deployed site; `build.py`'s `ASSET_BASE` is
+the one line that says where. Change it if the site moves, then re-run `python build.py`.
+
+Images are **not** embedded as Base64. Gmail does not render a `data:` URI in received mail, and
+some antispam filters treat one as suspicious — so a Base64 signature arrives with holes in it.
 
 ### Deploy to Vercel
 It is a static site: no framework, no `package.json`, nothing to build. `.vercelignore` keeps
-`build.py`, `_builder.tpl` and `images/` out of the deployment, because they are only needed to
-regenerate the HTML.
+`build.py`, `_builder.tpl`, `README.md` and the two source art files out of the deployment.
+`images/gen/` **is** deployed — that is where the signature's images are served from, so the
+folder must stay public.
 
 ```
 npm i -g vercel
@@ -60,36 +63,20 @@ Mail clients sanitise pasted HTML. These three were breaking it, and are now des
 | `background-image` | The decorative blob is a real `<img>` in its own column |
 | `font:` shorthand | Only longhand `font-family` / `font-size` / `font-weight` / `line-height` |
 
-### The watermark, and how it survives the paste
+### The watermark, and where it stops
 **No mail client keeps a background behind live text.** The HTML4 `background` attribute, CSS
 `background-image` (data-URI and hosted URL alike) and Outlook's VML `<v:fill type="tile">` were all
-implemented and all stripped on paste. There is no attribute left to try; it is a limit of the
-format, not of this code.
+implemented and all stripped on paste. It is a limit of the format, not of this code.
 
-So the text column is not live text. `index.html` renders the card once to a canvas, cuts it into
-five horizontal bands — the name/role block, then one per contact row — and ships each band as its
-own `<img>` wrapped in its own link:
+The text could be shipped as images instead, and that version was built and measured — it matched
+the design to a mean of 0.10/255. It was dropped on purpose: an image-only text column disappears
+when a client blocks images, reads as nothing to a screen reader, and cannot be selected, searched
+or resized. A faint decorative pattern is not worth any of that.
 
-| Band | y | Link |
-|---|---|---|
-| name + role + rule | 0–124 | www.mrmcare.com |
-| phone | 124–152 | `tel:` |
-| email | 152–180 | `mailto:` |
-| website | 180–208 | www.mrmcare.com |
-| address | 208–257 | www.mrmcare.com |
-
-The watermark rides along inside those pixels, so it runs unbroken behind the text, and every line
-is still clickable. The cost is that the text is no longer selectable or searchable, and a recipient
-with images off sees the `alt` text instead — which is why each band carries its own.
-
-Each band is painted on paper before the card is drawn into it: the card's rounded corners would
-otherwise leave the cut transparent, and a client that re-encodes a pasted PNG as JPEG turns
-transparency into a white box.
-
-`build.py`'s `master()` is the only description of the card. The preview, the PNG and these bands
-all come from it, so the geometry cannot drift between them. Verified by pixel diff: the pasted
-signature matches the PNG export to a mean of **0.10/255**, the difference being the rounded
-corners, which the HTML version deliberately leaves square.
+So the signature is live text, and the pattern lives inside the baked `art.png` strip, masked with a
+gradient so it fades out before it reaches the text. A hard edge there reads as a rendering bug; a
+fade reads as texture. The **PNG** export still carries the full design, watermark and all — it is a
+picture, so nothing is stripped from it. The builder's preview shows the PNG.
 
 Every `<img>` is also wrapped in a link to www.mrmcare.com. A bare image gets the mail client's own
 click behaviour — Gmail opens a lightbox, Outlook an image viewer — so a recipient clicking the logo

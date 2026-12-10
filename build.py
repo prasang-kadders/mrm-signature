@@ -18,9 +18,10 @@ import base64, io, json, os, re, shutil, subprocess, sys, tempfile
 HERE = os.path.dirname(os.path.abspath(__file__))
 IMG, GEN = os.path.join(HERE, "images"), os.path.join(HERE, "images", "gen")
 
-# "" keeps the email HTML self-contained. Set to a public folder URL
-# (e.g. "https://mrmcare.com/sig/") to serve images/gen/*.png from there instead.
-ASSET_BASE = ""
+# Where the deployed images/gen/ folder is served from. Every <img> in the
+# signature points here: Gmail will not render a data: URI in received mail, and
+# antispam filters treat them as suspicious. Change this one line if the site moves.
+ASSET_BASE = "https://signature-mrm.vercel.app/images/gen/"
 
 # --- brand tokens (Figma reference) -----------------------------------------
 INK, LIME, PAPER, MUTED = "#042B39", "#ACE948", "#F9FBFA", "#6B7280"
@@ -30,10 +31,6 @@ TEXT, ART, BAR, SIDE = 399, 167, 10, 254   # the four email columns
 COMPANY, SITE = "MRM Healthcare", "www.mrmcare.com"
 ADDR, PHONE = "2240 E 12th St Suite 101, Casper, WY, 82609", "+1(307) 410-3484"
 SITE_URL = "https://" + SITE
-
-# Horizontal cuts through the text column: the name/role block, then one band per
-# contact row. The pasted signature ships these as linked images.
-BANDS = (0, 124, 152, 180, 208, H)
 
 b64 = lambda raw, mime: "data:%s;base64,%s" % (mime, base64.b64encode(raw).decode())
 read = lambda p: open(p, "rb").read()
@@ -116,16 +113,9 @@ def raster(name, w, h, body, scale=2):
 
 os.path.isdir(GEN) or os.makedirs(GEN)
 TILES = {
-    # the watermark runs on unbroken across the whole paper area: the pattern is
-    # shifted back by TEXT px so this strip continues the text column's phase
-    "art.png":   raster("art.png", ART, H,
-        WM + '<rect width="%s" height="%s" fill="%s"/>'
-        '<rect width="%s" height="%s" fill="url(#wm)" transform="translate(-%s,0)"/>'
-        '<svg y="0" width="159" height="129" viewBox="0 0 159 129">%s</svg>'
-        % (ART, H, PAPER, TEXT + ART, H, TEXT, BLOB)),
-    # signature.html keeps live text, so its text column is bare paper: there the
-    # strip fades in instead, because a hard edge beside the text reads as a bug
-    "artfade.png": raster("artfade.png", ART, H,
+    # The watermark cannot sit behind live text - no client keeps a cell
+    # background on paste - so the strip fades it in instead of cutting it off.
+    "art.png": raster("art.png", ART, H,
         WM + '<defs><linearGradient id="fade" x1="0" x2="1" y1="0" y2="0">'
         '<stop offset="0" stop-opacity="0" stop-color="#fff"/><stop offset=".55" stop-opacity="1" stop-color="#fff"/>'
         '</linearGradient><mask id="soft"><rect width="%s" height="%s" fill="url(#fade)"/></mask></defs>'
@@ -150,9 +140,10 @@ def css(size, weight, color, lh):
     return ("font-family:%s;font-size:%spx;font-weight:%s;line-height:%spx;color:%s;"
             "-webkit-text-size-adjust:none;" % (FONT, size, weight, lh, color))
 
-def email_html(name, title, email, phone, href=None, sliced=False):
+def email_html(name, title, email, phone, href=None):
+    """One signature, used by both outputs: live text, tables only, images over HTTPS."""
 
-    def img(src, w, h, alt="", to=None):
+    def img(src, w, h, alt, to=None):
         """Every image is wrapped in a link. Mail clients give a bare <img> their own
         click behaviour - Gmail opens a lightbox, Outlook an image viewer - and there is
         no attribute that turns that off. An anchor replaces it with a normal link."""
@@ -161,51 +152,36 @@ def email_html(name, title, email, phone, href=None, sliced=False):
         return ('<a href="%s" style="display:block;border:0;outline:none;text-decoration:none;">%s</a>'
                 % (to, tag)) if to else tag
 
-    def stack(cells):
-        return ('<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="%s" '
-                'style="width:%spx;border-collapse:collapse;">%s</table>' % (TEXT, TEXT, "".join(cells)))
+    link = lambda u, t: ('<a href="%s" style="color:%s;text-decoration:none;"><span style="color:%s;'
+                         'text-decoration:none;">%s</span></a>' % (u, INK, INK, t))
+    rows = [("phone", "Phone", phone, "tel:" + (href or "".join(c for c in phone if c.isdigit() or c == "+"))),
+            ("mail", "Email", email, "mailto:" + email), ("web", "Website", SITE, SITE_URL),
+            ("pin", "Address", ADDR, None)]
+    tr = "".join(
+        '<tr><td width="26" valign="middle" style="padding:0 0 %spx;">%s</td>'
+        '<td valign="middle" style="padding:0 0 %spx;%s">%s</td></tr>'
+        % (p, img(tile(k + ".png"), 16, 16, a, to=u or SITE_URL), p, css(12, 500, INK, 16), link(u, t) if u else t)
+        for (k, a, t, u), p in ((r, 0 if i == 3 else 12) for i, r in enumerate(rows)))
 
-    if sliced:
-        # Builder export. No mail client keeps a background behind live text - the
-        # attribute, the CSS and Outlook's VML are all stripped - so the left column
-        # ships as image bands cut from the rendered card. The watermark rides along
-        # inside them, and each band keeps its own link.
-        col = stack('<tr><td style="font-size:0;line-height:0;">%s</td></tr>'
-                    % img("{{S%d}}" % i, TEXT, BANDS[i + 1] - BANDS[i], alt=a, to="{{L%d}}" % i)
-                    for i, a in enumerate(["%s - %s | %s" % (name, title, COMPANY), phone, email, SITE, ADDR]))
-        pad = "font-size:0;line-height:0;"
-    else:
-        # signature.html: live, hand-editable text, so the watermark stops at the strip.
-        link = lambda u, t: ('<a href="%s" style="color:%s;text-decoration:none;"><span style="color:%s;'
-                             'text-decoration:none;">%s</span></a>' % (u, INK, INK, t))
-        rows = [("phone", phone, "tel:" + (href or "".join(c for c in phone if c.isdigit() or c == "+"))),
-                ("mail", email, "mailto:" + email), ("web", SITE, SITE_URL), ("pin", ADDR, None)]
-        tr = "".join(
-            '<tr><td width="26" valign="middle" style="padding:0 0 %spx;">%s</td>'
-            '<td valign="middle" style="padding:0 0 %spx;%s">%s</td></tr>'
-            % (p, img(tile(k + ".png"), 16, 16, to=u or SITE_URL), p, css(12, 500, INK, 16), link(u, t) if u else t)
-            for (k, t, u), p in ((r, 0 if i == 3 else 12) for i, r in enumerate(rows)))
-        col = ('<table role="presentation" cellpadding="0" cellspacing="0" border="0">'
-               '<tr><td style="%s">%s</td></tr>'
-               '<tr><td style="padding-top:4px;%s">%s&nbsp;|&nbsp;%s</td></tr>'
-               '<tr><td style="padding:20px 0 19px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
-               '<td width="44" height="3" bgcolor="%s" style="width:44px;height:3px;line-height:3px;font-size:0;">&nbsp;</td>'
-               '</tr></table></td></tr>'
-               '<tr><td><table role="presentation" cellpadding="0" cellspacing="0" border="0">%s</table></td></tr></table>'
-               % (css(20, "bold", INK, 28), name, css(12, 500, MUTED, 20), title, COMPANY, LIME, tr))
-        pad = "padding:30px 0 0 33px;"
+    col = ('<table role="presentation" cellpadding="0" cellspacing="0" border="0">'
+           '<tr><td style="%s">%s</td></tr>'
+           '<tr><td style="padding-top:4px;%s">%s&nbsp;|&nbsp;%s</td></tr>'
+           '<tr><td style="padding:20px 0 19px;"><table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr>'
+           '<td width="44" height="3" bgcolor="%s" style="width:44px;height:3px;line-height:3px;font-size:0;">&nbsp;</td>'
+           '</tr></table></td></tr>'
+           '<tr><td><table role="presentation" cellpadding="0" cellspacing="0" border="0">%s</table></td></tr></table>'
+           % (css(20, "bold", INK, 28), name, css(12, 500, MUTED, 20), title, COMPANY, LIME, tr))
 
     return ('<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="%(W)s" '
      'style="width:%(W)spx;border-collapse:collapse;background-color:%(PAPER)s;"><tr>'
-     '<td width="%(TEXT)s" valign="top" bgcolor="%(PAPER)s" style="width:%(TEXT)spx;%(PAD)s'
+     '<td width="%(TEXT)s" valign="top" bgcolor="%(PAPER)s" style="width:%(TEXT)spx;padding:30px 0 0 33px;'
        'background-color:%(PAPER)s;">%(COL)s</td>'
      '<td width="%(ART)s" bgcolor="%(PAPER)s" style="width:%(ART)spx;font-size:0;line-height:0;">%(I_ART)s</td>'
      '<td width="%(BAR)s" bgcolor="%(INK)s" style="width:%(BAR)spx;background-color:%(INK)s;font-size:0;line-height:0;">&nbsp;</td>'
      '<td width="%(SIDE)s" bgcolor="%(INK)s" style="width:%(SIDE)spx;font-size:0;line-height:0;">%(I_SIDE)s</td>'
-     '</tr></table>') % dict(W=W, TEXT=TEXT, ART=ART, BAR=BAR, SIDE=SIDE, PAPER=PAPER, INK=INK,
-                             PAD=pad, COL=col,
-                             I_ART=img(tile("art.png" if sliced else "artfade.png"), ART, H, to=SITE_URL),
-                             I_SIDE=img(tile("panel.png"), SIDE, H, alt=COMPANY, to=SITE_URL))
+     '</tr></table>') % dict(W=W, TEXT=TEXT, ART=ART, BAR=BAR, SIDE=SIDE, PAPER=PAPER, INK=INK, COL=col,
+                             I_ART=img(tile("art.png"), ART, H, COMPANY, to=SITE_URL),
+                             I_SIDE=img(tile("panel.png"), SIDE, H, COMPANY, to=SITE_URL))
 
 def write(f, text):
     io.open(os.path.join(HERE, f), "w", encoding="utf-8", newline="\n").write(text)
@@ -219,9 +195,8 @@ write("signature.html", '<!DOCTYPE html>\n<html lang="en"><head><meta charset="u
  '<!-- SIGNATURE END -->\n</body></html>\n' % (COMPANY, email_html("[Employee Name]", "[Job Title]", "[Employee Email]", PHONE)))
 
 write("index.html", io.open(os.path.join(HERE, "_builder.tpl"), encoding="utf-8").read()
-    .replace("/*TPL*/", email_html("{{NAME}}", "{{TITLE}}", "{{EMAIL}}", "{{PHONE}}", href="{{TEL}}", sliced=True))
+    .replace("/*TPL*/", email_html("{{NAME}}", "{{TITLE}}", "{{EMAIL}}", "{{PHONE}}", href="{{TEL}}"))
     .replace("/*MASTER*/", json.dumps(master("{{NAME}}", "{{TITLE}}", "{{EMAIL}}", "{{PHONE}}", "{{TEL}}")))
-    .replace("$BANDS", json.dumps(list(BANDS)))
     .replace("$TEXT", str(TEXT)).replace("$W", str(W)).replace("$H", str(H))
     .replace("$INK", INK).replace("$LIME", LIME).replace("$PAPER", PAPER).replace("$MUTED", MUTED)
     .replace("$FONT", FONT.replace("'", "\\'")).replace("$PHONE", PHONE).replace("$SITE", SITE)

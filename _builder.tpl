@@ -53,13 +53,15 @@
     <label for="phone">Phone</label><input id="phone" placeholder="$PHONE" autocomplete="off">
 
     <div class="acts">
-      <button class="go" id="dlhtml">Download .html<small>Full background, clickable phone / email / website</small></button>
+      <button class="go" id="dlhtml">Download .html<small>Real text, clickable phone / email / website</small></button>
       <button id="png">Download PNG<small>Retina, 1660 × 514</small></button>
     </div>
 
     <p class="note">Open the <b>.html</b> file, select all, copy, and paste it into your signature box.
-      It looks exactly like the preview — background included — and the phone, email and website stay clickable.
-      The <b>PNG</b> is the same picture as a plain image file.</p>
+      Every line is real text, so it stays selectable, searchable and readable by screen readers, and the
+      phone, email and website stay clickable.</p>
+    <p class="note">The preview above is the <b>PNG</b>. In the <b>.html</b> the faint pattern stops beside
+      the text rather than running under it — no mail client keeps a background behind live text.</p>
   </section>
 
   <section class="stage"><div id="preview"></div></section>
@@ -68,7 +70,7 @@
 <div class="toast" id="toast"></div>
 <script type="text/template" id="tpl">/*TPL*/</script>
 <script>
-const W = $W, H = $H, TEXT = $TEXT, SCALE = 2, BANDS = $BANDS, PAPER = '$PAPER', FONT = "$FONT";
+const W = $W, H = $H, SCALE = 2, FONT = "$FONT";
 const MASTER = /*MASTER*/;
 const SITE_URL = 'https://$SITE';
 const $ = id => document.getElementById(id);
@@ -91,8 +93,6 @@ const svgFor = d => `<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http:/
   width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="${FONT}" role="img"
   aria-label="${esc(d.name)} — $CO">${fill(MASTER, d)}</svg>`;
 
-/* One link per image band of the text column, in BANDS order. */
-const links = d => [SITE_URL, 'tel:' + d.phone.replace(/[^\d+]/g, ''), 'mailto:' + d.email, SITE_URL, SITE_URL];
 
 /* Shrink a line that would run past its column rather than letting it overflow. */
 const autoFit = svg => svg.querySelectorAll('.fit').forEach(t => {
@@ -124,26 +124,10 @@ const canvas = () => new Promise((ok, no) => {
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svgText);
 });
 
-/* Painted on paper first: the card's rounded corners leave the cut transparent,
-   and clients that re-encode a pasted PNG as JPEG turn transparency into a box. */
-const cut = (c, y0, y1) => {
-  const s = Object.assign(document.createElement('canvas'), { width: TEXT * SCALE, height: (y1 - y0) * SCALE });
-  const g = s.getContext('2d');
-  g.fillStyle = PAPER; g.fillRect(0, 0, s.width, s.height);
-  g.drawImage(c, 0, y0 * SCALE, s.width, s.height, 0, 0, s.width, s.height);
-  return s.toDataURL('image/png');
-};
 
-/* The pasted signature's text column is image bands cut from the card above:
-   every mail client strips a background that sits behind live text, so the only
-   way to keep the watermark there is to bake the text into the picture. Each
-   band is still its own link, so phone, email and website stay clickable. */
-const mailFor = async d => {
-  const c = await canvas(), L = links(d);
-  return fill($('tpl').textContent.trim(), d)
-    .replace(/{{S(\d)}}/g, (_, i) => cut(c, BANDS[+i], BANDS[+i + 1]))
-    .replace(/{{L(\d)}}/g, (_, i) => esc(L[+i]));
-};
+/* The signature is live text in a table; its images are linked over HTTPS, because
+   Gmail does not render a data: URI in received mail. */
+const mailFor = d => fill($('tpl').textContent.trim(), d);
 
 const save = (blob, file) => {
   const a = Object.assign(document.createElement('a'), { href: URL.createObjectURL(blob), download: file });
@@ -155,13 +139,13 @@ $('png').onclick = async () => {
   c.toBlob(b => { save(b, `MRM-Signature-${slug(d.name)}.png`); toast('PNG saved'); }, 'image/png');
 };
 
-$('dlhtml').onclick = async () => {
+$('dlhtml').onclick = () => {
   const d = render();
   const doc = `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8"><title>${esc(d.name)} — $CO</title></head>
 <body style="margin:0;padding:32px;background:#fff;">
 <!-- SIGNATURE START -->
-${await mailFor(d)}
+${mailFor(d)}
 <!-- SIGNATURE END -->
 </body></html>
 `;

@@ -1,6 +1,8 @@
-# Build-time only. index.html and signature.html embed every image, font stack and
-# style, so nothing here is needed to serve the site.
+# Build-time only. images/gen/*.png IS deployed: the signature links its images
+# over HTTPS rather than embedding them, because Gmail does not render data: URIs
+# in received mail and some antispam filters flag them.
 build.py
 _builder.tpl
-images/
+images/Group.svg
+images/MRM logo badge.png
 README.md
