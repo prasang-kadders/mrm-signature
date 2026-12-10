@@ -40,6 +40,23 @@ build command empty, output directory `.`); every push then redeploys.
 After changing the design, run `python build.py` and deploy again — Vercel serves the committed
 HTML, it does not run the generator.
 
+## Testing it in Gmail and Outlook
+Rendering is verified on every build (headless Chrome, pixel diff), but delivery is not something a
+build can check — send yourself a real message and look for these:
+
+| Check | Why it can fail |
+|---|---|
+| All six images appear | `ASSET_BASE` points at a URL the recipient cannot reach |
+| Images blocked → every line still readable | the text would be inside an image |
+| Phone, email, website are clickable | the client rewrote or stripped the `href` |
+| No blue underline on the text links | the client overrode the colour; the `<span>` inside each `<a>` is what prevents it |
+| No `[Message clipped]` in Gmail | the body passed ~102 KB; the signature itself is under 5 KB |
+| Outlook desktop: columns line up, no gaps | Word's rendering engine; the fixed `width` attributes are what hold it |
+| Dark mode: paper stays light | clients that invert; `bgcolor` plus a matching inline `background-color` resists it |
+
+Both Gmail and Outlook rewrite pasted HTML. Paste into the signature editor, **save**, then send a
+test — what the editor shows before saving is not what gets sent.
+
 ## How responsive is it?
 
 | Part | Behaviour |
